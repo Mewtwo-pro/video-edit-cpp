@@ -10,6 +10,8 @@ extern "C" {
 #include <algorithm>
 #include <cstdio>
 #include <string>
+#include <iostream>
+#include <vector>
 
 struct Rect {
     int x, y, w, h;
@@ -179,7 +181,11 @@ struct VideoDecoder {
         has_frame = false;
     }
 };
-
+struct range_time {
+  int start ;
+  int end ;
+  int width_range;
+};
 int main(int argc, char* argv[]) {
     std::string video_path;
     if (argc >= 2) {
@@ -233,7 +239,11 @@ int main(int argc, char* argv[]) {
 
     Uint64 last_ticks = SDL_GetPerformanceCounter();
     double frame_timer = 0.0;
-
+    std::vector<range_time> list_mark;
+    int dim_bar = win_h - ctrl_h;
+    int posx = 20;
+    int posx_end = 20;
+    int width_range = 10;
     while (st.running) {
         int cur_w = win_w, cur_h = win_h;
         SDL_GetWindowSize(win, &cur_w, &cur_h);
@@ -247,6 +257,28 @@ int main(int argc, char* argv[]) {
         while (SDL_PollEvent(&e)) {
             if (e.type == SDL_QUIT) {
                 st.running = false;
+            } else if (e.type == SDL_KEYDOWN && e.key.repeat == 0){
+              if (e.key.keysym.sym == SDLK_j){
+                 std::cout<< st.position<<std::endl;
+                 double progress = (st.duration > 0.0) ? std::clamp(st.position / st.duration, 0.0, 1.0) : 0.0;
+                 int fill_w = static_cast<int>(progress * slider_bar.w);
+                 int thumb_x = slider_bar.x + fill_w - 7;
+                 posx = thumb_x;
+                 range_time new_range = {posx , posx , posx};
+                 list_mark.push_back(new_range);
+                 
+              }else if (e.key.keysym.sym == SDLK_c){
+                 std::cout<< st.position<<std::endl;
+                 double progress = (st.duration > 0.0) ? std::clamp(st.position / st.duration, 0.0, 1.0) : 0.0;
+                 int fill_w = static_cast<int>(progress * slider_bar.w);
+                 int thumb_x = slider_bar.x + fill_w - 7;
+                 posx_end = thumb_x;
+                 if (!list_mark.empty()){
+                   width_range =posx_end -posx;
+                   list_mark.back() = {posx, posx_end , width_range };
+                 }
+              }
+              
             } else if (e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_LEFT) {
                 int mx = e.button.x;
                 int my = e.button.y;
@@ -348,7 +380,7 @@ int main(int argc, char* argv[]) {
         SDL_Rect r_track { slider_bar.x, slider_bar.y, slider_bar.w, slider_bar.h };
         SDL_SetRenderDrawColor(ren, 70, 76, 88, 255);
         SDL_RenderFillRect(ren, &r_track);
-
+        
         double progress = (st.duration > 0.0) ? std::clamp(st.position / st.duration, 0.0, 1.0) : 0.0;
         int fill_w = static_cast<int>(progress * slider_bar.w);
         SDL_Rect r_fill { slider_bar.x, slider_bar.y, fill_w, slider_bar.h };
@@ -359,6 +391,19 @@ int main(int argc, char* argv[]) {
         SDL_Rect r_thumb { thumb_x, slider_bar.y - 5, 14, slider_bar.h + 10 };
         SDL_SetRenderDrawColor(ren, 240, 244, 248, 255);
         SDL_RenderFillRect(ren, &r_thumb);
+        
+        SDL_Rect mark_range { posx , slider_bar.y, width_range, slider_bar.h };
+        SDL_SetRenderDrawColor(ren, 160, 160, 160, 255);
+        SDL_RenderFillRect(ren, &mark_range);
+        
+        SDL_Rect mark_start { posx, slider_bar.y, 10, slider_bar.h };
+        SDL_SetRenderDrawColor(ren, 199, 160, 160, 255);
+        SDL_RenderFillRect(ren, &mark_start);
+        
+        SDL_Rect mark_end { posx_end, slider_bar.y, 10, slider_bar.h };
+        SDL_SetRenderDrawColor(ren, 199, 160, 160, 255);
+        SDL_RenderFillRect(ren, &mark_end);
+
 
         SDL_RenderPresent(ren);
     }
