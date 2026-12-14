@@ -11,7 +11,6 @@ extern "C" {
 #include <string>
 #include <iostream>
 #include <vector>
-
 struct Rect {
     int x, y, w, h;
     bool contains(int px, int py) const {
