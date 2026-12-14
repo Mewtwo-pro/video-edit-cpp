@@ -1,4 +1,3 @@
-
 extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
@@ -125,7 +124,6 @@ struct VideoDecoder {
             if (ret != AVERROR(EAGAIN) && ret != AVERROR_EOF) {
                 return false;
             }
-
             bool got_packet = false;
             while (av_read_frame(fmt_ctx, pkt) >= 0) {
                 if (pkt->stream_index == video_stream_idx) {
@@ -184,7 +182,7 @@ struct VideoDecoder {
 struct range_time {
   int start ;
   int end ;
-  int width_range;
+  int width;
 };
 int main(int argc, char* argv[]) {
     std::string video_path;
@@ -242,8 +240,6 @@ int main(int argc, char* argv[]) {
     std::vector<range_time> list_mark;
     int dim_bar = win_h - ctrl_h;
     int posx = 20;
-    int posx_end = 20;
-    int width_range = 10;
     while (st.running) {
         int cur_w = win_w, cur_h = win_h;
         SDL_GetWindowSize(win, &cur_w, &cur_h);
@@ -257,28 +253,100 @@ int main(int argc, char* argv[]) {
         while (SDL_PollEvent(&e)) {
             if (e.type == SDL_QUIT) {
                 st.running = false;
-            } else if (e.type == SDL_KEYDOWN && e.key.repeat == 0){
-              if (e.key.keysym.sym == SDLK_j){
-                 std::cout<< st.position<<std::endl;
-                 double progress = (st.duration > 0.0) ? std::clamp(st.position / st.duration, 0.0, 1.0) : 0.0;
-                 int fill_w = static_cast<int>(progress * slider_bar.w);
-                 int thumb_x = slider_bar.x + fill_w - 7;
-                 posx = thumb_x;
-                 range_time new_range = {posx , posx , posx};
-                 list_mark.push_back(new_range);
-                 
-              }else if (e.key.keysym.sym == SDLK_c){
-                 std::cout<< st.position<<std::endl;
-                 double progress = (st.duration > 0.0) ? std::clamp(st.position / st.duration, 0.0, 1.0) : 0.0;
-                 int fill_w = static_cast<int>(progress * slider_bar.w);
-                 int thumb_x = slider_bar.x + fill_w - 7;
-                 posx_end = thumb_x;
-                 if (!list_mark.empty()){
-                   width_range =posx_end -posx;
-                   list_mark.back() = {posx, posx_end , width_range };
-                 }
-              }
-              
+            } else if (e.type == SDL_KEYDOWN && e.key.repeat == 0) {
+                if (e.key.keysym.sym == SDLK_j) {
+                    std::cout << st.position << std::endl;
+                    double progress = (st.duration > 0.0) ? std::clamp(st.position / st.duration, 0.0, 1.0) : 0.0;
+                    int fill_w = static_cast<int>(progress * slider_bar.w);
+                    int thumb_x = slider_bar.x + fill_w - 7;
+                    range_time new_range{thumb_x, thumb_x, 10};
+                    posx = thumb_x;
+                    list_mark.push_back(new_range);
+                } else if (e.key.keysym.sym == SDLK_u) {
+                    st.stopped = false;
+                    st.playing = true;
+                    decode_and_upload();
+                } else if (e.key.keysym.sym == SDLK_o) {
+                    st.stopped = false;
+                    st.playing = false;
+                    decode_and_upload();
+                } else if (e.key.keysym.sym == SDLK_c) {
+                    double progress = (st.duration > 0.0) ? std::clamp(st.position / st.duration, 0.0, 1.0) : 0.0;
+                    int fill_w = static_cast<int>(progress * slider_bar.w);
+                    int thumb_x = slider_bar.x + fill_w - 7;
+                    if (!list_mark.empty()) {
+                        int width_range = thumb_x - posx;
+                        list_mark.back() = {posx, thumb_x, width_range};
+                    }
+                } else if (e.key.keysym.sym == SDLK_SPACE) {
+                    // Saltar al .start más cercano a la izquierda, evitando el .start actual
+                    if (!list_mark.empty() && slider_bar.w > 0 && st.duration > 0.0) {
+                        double progress = std::clamp(st.position / st.duration, 0.0, 1.0);
+                        int cur_pos_px = slider_bar.x + static_cast<int>(progress * slider_bar.w);
+                        const int margin_px = 2;
+
+                        int target_start = -1;
+                        for (const auto& rn : list_mark) {
+                            if (rn.start < cur_pos_px - margin_px) {
+                                if (target_start == -1 || rn.start > target_start) {
+                                    target_start = rn.start;
+                                }
+                            }
+                        }
+
+                        if (target_start != -1) {
+                            double ratio = static_cast<double>(target_start - slider_bar.x) /
+                                           static_cast<double>(slider_bar.w);
+                            double target_sec = std::clamp(ratio, 0.0, 1.0) * st.duration;
+                            st.position = target_sec;
+                            st.playing = false;
+                            st.stopped = false;
+                            dec.seek_seconds(target_sec);
+
+                            // Avanzar hasta el frame más cercano a target_sec tras el keyframe
+                            double pts_sec = target_sec;
+                            for (int i = 0; i < 120; ++i) {
+                                if (!dec.read_next_frame(pts_sec)) break;
+                                if (pts_sec >= target_sec - 0.02) break;
+                            }
+                            SDL_UpdateTexture(video_texture, nullptr, dec.rgba_frame->data[0], dec.rgba_frame->linesize[0]);
+                        }
+                    }
+                } else if (e.key.keysym.sym == SDLK_BACKSPACE) {
+                    // Saltar al .start más cercano a la derecha, evitando el .start actual
+                    if (!list_mark.empty() && slider_bar.w > 0 && st.duration > 0.0) {
+                        double progress = std::clamp(st.position / st.duration, 0.0, 1.0);
+                        int cur_pos_px = slider_bar.x + static_cast<int>(progress * slider_bar.w);
+                        const int margin_px = 2;
+
+                        int target_start = -1;
+                        for (const auto& rn : list_mark) {
+                            if (rn.start > cur_pos_px + margin_px) {
+                                if (target_start == -1 || rn.start < target_start) {
+                                    target_start = rn.start;
+                                }
+                            }
+                        }
+
+                        if (target_start != -1) {
+                            double ratio = static_cast<double>(target_start - slider_bar.x) /
+                                           static_cast<double>(slider_bar.w);
+                            double target_sec = std::clamp(ratio, 0.0, 1.0) * st.duration;
+                            st.position = target_sec;
+                            st.playing = false;
+                            st.stopped = false;
+                            dec.seek_seconds(target_sec);
+
+                            // Avanzar hasta el frame más cercano a target_sec tras el keyframe
+                            double pts_sec = target_sec;
+                            for (int i = 0; i < 120; ++i) {
+                                if (!dec.read_next_frame(pts_sec)) break;
+                                if (pts_sec >= target_sec - 0.02) break;
+                            }
+                            SDL_UpdateTexture(video_texture, nullptr, dec.rgba_frame->data[0], dec.rgba_frame->linesize[0]);
+                        }
+                    }
+                }
             } else if (e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_LEFT) {
                 int mx = e.button.x;
                 int my = e.button.y;
@@ -330,7 +398,6 @@ int main(int argc, char* argv[]) {
         Uint64 now_ticks = SDL_GetPerformanceCounter();
         double dt = static_cast<double>(now_ticks - last_ticks) / static_cast<double>(SDL_GetPerformanceFrequency());
         last_ticks = now_ticks;
-
         if (st.playing && !st.stopped && !st.dragging_slider) {
             frame_timer += dt;
             double fps = (dec.dec_ctx->framerate.num > 0 && dec.dec_ctx->framerate.den > 0)
@@ -392,17 +459,20 @@ int main(int argc, char* argv[]) {
         SDL_SetRenderDrawColor(ren, 240, 244, 248, 255);
         SDL_RenderFillRect(ren, &r_thumb);
         
-        SDL_Rect mark_range { posx , slider_bar.y, width_range, slider_bar.h };
+        for (auto rn : list_mark){
+           
+        SDL_Rect mark_range { rn.start , slider_bar.y, rn.width, slider_bar.h };
         SDL_SetRenderDrawColor(ren, 160, 160, 160, 255);
         SDL_RenderFillRect(ren, &mark_range);
         
-        SDL_Rect mark_start { posx, slider_bar.y, 10, slider_bar.h };
+        SDL_Rect mark_start { rn.start, slider_bar.y, 10, slider_bar.h };
         SDL_SetRenderDrawColor(ren, 199, 160, 160, 255);
         SDL_RenderFillRect(ren, &mark_start);
         
-        SDL_Rect mark_end { posx_end, slider_bar.y, 10, slider_bar.h };
+        SDL_Rect mark_end { rn.end, slider_bar.y, 10, slider_bar.h };
         SDL_SetRenderDrawColor(ren, 199, 160, 160, 255);
         SDL_RenderFillRect(ren, &mark_end);
+        }
 
 
         SDL_RenderPresent(ren);
